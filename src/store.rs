@@ -436,7 +436,11 @@ pub fn job_polled_by(line: &str) -> Option<String> {
     let mut ours = false;
     line.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != '/' && c != '.')
         .find(|w| {
-            if w.rsplit('/').next() == Some("jbx") {
+            // THE STEM, AS `hook::is_us` READS IT: on Windows we are
+            // written `…/jbx.exe`, and comparing whole names missed it —
+            // caught by CI there, invisible here.
+            let stem = std::path::Path::new(w).file_stem().and_then(|n| n.to_str());
+            if stem.is_some_and(|n| n.eq_ignore_ascii_case("jbx")) {
                 ours = true;
                 return false;
             }
