@@ -69,9 +69,16 @@ dépasse la coupe (30 s par défaut) **est détachée pendant que tu
 l'attends** — sa sortie ne revient pas, et le résultat arrive plus tard
 sous un id.
 
-En pratique : pas de `sleep` long au premier plan, `< /dev/null` sur ce
-qui pourrait lire son entrée, et `run_in_background` pour ce qui dure.
-Un `cargo test` bavard suffit à déclencher le détachement.
+En pratique : pas de `sleep` long au premier plan, et
+`run_in_background` pour ce qui dure. Un `cargo test` bavard suffit à
+déclencher le détachement.
+
+**Pas de `< /dev/null` sur une commande ordinaire** : le crochet écrit
+`--no-input` sur chaque ligne qu'il réécrit, donc son entrée est déjà le
+périphérique nul. L'ajouter est une superstition, apprise d'un message
+qui ne s'affiche plus (0.30.1). Il ne reste utile que sur un `jbx run`
+tapé à la main : une ligne qui commence par `jbx` n'est pas réécrite, et
+hérite de l'entrée du harnais — une socket que personne ne ferme.
 
 **Et `JBX_WRAPPED` est dans l'environnement**, donc un `jbx run` lancé à
 la main s'efface au lieu de détacher — c'est voulu (#2066). Pour éprouver

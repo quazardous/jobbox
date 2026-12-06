@@ -84,6 +84,7 @@ DO NOT WAIT FOR IT, DO SOMETHING ELSE.
 
 With nothing else: hand `jbx wait j7f3a91c` to Monitor — it ends when the job
 does, and that ending wakes you. Do not run it in front of you.
+Monitor is a tool, not a command. Not among yours yet? Load it: ToolSearch `select:Monitor`.
   jbx help j7f3a91c
 ```
 

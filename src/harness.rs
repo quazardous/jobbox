@@ -39,6 +39,14 @@ pub struct Harness {
     /// facility is called something else should be told about by that
     /// name, not by Claude's.
     pub backgrounder: Option<&'static str>,
+    /// How an agent brings that facility within reach when it is not
+    /// among its tools yet. OBSERVED, LIKE THE REST OF THE ROW: in six
+    /// sessions out of six on 06/12/2026 Monitor was a deferred tool, and
+    /// four of them answered their first detachment with a `jbx wait`
+    /// from Bash — the tool they had — before loading the one they were
+    /// told to use. Once loaded, nine detachments in ten went straight
+    /// to it. Naming a tool is not enough when it has to be fetched.
+    pub summon: Option<&'static str>,
 }
 
 pub const KNOWN: &[Harness] = &[Harness {
@@ -46,7 +54,20 @@ pub const KNOWN: &[Harness] = &[Harness {
     sign: "CLAUDE_CODE_SESSION_ID",
     tag: "cc",
     backgrounder: Some("Monitor"),
+    summon: Some("ToolSearch `select:Monitor`"),
 }];
+
+/// ONE LINE SAYING THE BACKGROUNDER IS A TOOL, and how to fetch it —
+/// shared by the detachment and the refusal, which are the two places an
+/// agent reaches for it. Empty where the client has nothing to fetch.
+pub fn how_to_reach(h: &Harness) -> String {
+    match (h.backgrounder, h.summon) {
+        (Some(into), Some(summon)) => {
+            format!("{into} is a tool, not a command. Not among yours yet? Load it: {summon}.")
+        }
+        _ => String::new(),
+    }
+}
 
 /// The value of a variable, when it is set to something.
 ///

@@ -290,12 +290,29 @@ fn dispatch(args: Vec<String>) -> i32 {
             // THE NEAREST VERB, NOT AN ALIAS. `ls` was reached for again
             // and again before `ps` (#5047); one name per verb keeps the
             // help short, and a hint costs nothing to those who never err.
-            if let Some(near) = nearest_verb(other) {
+            // BY MEANING BEFORE BY SPELLING. `jbx output <id>` is what an
+            // agent typed to read a job (06/12/2026), and no keystroke
+            // count leads from `output` to `tail`.
+            if let Some(near) = verb_meant(other).or_else(|| nearest_verb(other)) {
                 eprintln!("     did you mean `jbx {near}`?");
             }
-            eprint!("{}", usage());
+            // ONE LINE, NOT THE WHOLE HELP. Forty lines of usage buried
+            // the two that answered — and whoever piped this through
+            // `tail` saw only the end of a list they had not asked for.
+            eprintln!("     `jbx help` lists every verb.");
             2
         }
+    }
+}
+
+/// A WORD FROM ANOTHER TOOL FOR A VERB WE HAVE. Still a hint and never an
+/// alias: the verb keeps its one name, and the caller is told it.
+fn verb_meant(word: &str) -> Option<&'static str> {
+    match word {
+        "output" | "log" | "logs" => Some("tail"),
+        "jobs" => Some("ps"),
+        "stop" | "cancel" => Some("kill"),
+        _ => None,
     }
 }
 
@@ -1982,23 +1999,76 @@ fn waiting_is_monitors(via_agent: bool) -> bool {
 /// or until nothing runs — and an agent sitting on one stands still as
 /// surely as on `jbx wait`. What it wanted is a wake-up: Monitor's.
 fn refuse_follow(gesture: &str) -> i32 {
-    eprintln!(
+    refuse(&format!(
         "jbx: nothing ran. Following is waiting, and waiting is Monitor's job here.\n\
          \x20 {gesture}"
-    );
+    ))
+}
+
+/// SAY A REFUSAL WHERE IT WILL BE READ, and answer 2.
+///
+/// On standard error, like any refusal — AND IN THE LINE'S OWN LOG WHEN
+/// THAT WAS SILENCED. Seen twice in one session on 06/12/2026: `jbx wait
+/// <id> >/dev/null 2>&1; jbx status <id>` — the refusal went to the null
+/// device, the line carried on, and the agent read "background 53s" as
+/// proof that `wait` does not block. It then stacked three hand-made
+/// watchers on a Monitor it had already armed. A refusal nobody reads
+/// refuses nothing: it only makes the tool look broken.
+///
+/// THROUGH THE LINE'S NOTE, NOT ITS LOG. The line writes its log at its
+/// own position, so a paragraph appended while it runs is written over
+/// by the next thing it prints — the first version of this did exactly
+/// that, and its test lost the `echo` that followed. The note is poured
+/// into the log when the line ends, which is where a `jbx run` inside a
+/// line already says it stepped aside. ONLY WHEN SILENCED: said twice
+/// otherwise.
+fn refuse(said: &str) -> i32 {
+    eprintln!("{said}");
+    if stderr_is_null() {
+        if let Some(outer) = std::env::var("JBX_WRAPPED").ok().filter(|id| looks_like_an_id(id)) {
+            use std::io::Write;
+            let note = std::fs::OpenOptions::new().create(true).append(true).open(store::note_path(&outer));
+            if let Ok(mut note) = note {
+                let _ = writeln!(
+                    note,
+                    "\n{said}\n\
+                     \x20 (this line sent that refusal to the null device — it is said here so\n\
+                     \x20 that it is read: the command it answers did NOT do what it was asked.)"
+                );
+            }
+        }
+    }
     2
+}
+
+/// Whether our standard error is the null device — `2>/dev/null`, or a
+/// `2>&1` behind a `>/dev/null`. Asked of the device and not of a name,
+/// since a descriptor has no name to compare.
+#[cfg(unix)]
+fn stderr_is_null() -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    match (std::fs::metadata("/dev/stderr"), std::fs::metadata("/dev/null")) {
+        (Ok(ours), Ok(null)) => ours.file_type().is_char_device() && ours.rdev() == null.rdev(),
+        _ => false,
+    }
+}
+
+/// NOT ASKED ON WINDOWS, where nothing has been watched: no refusal is
+/// repeated there, which is what happened everywhere before.
+#[cfg(not(unix))]
+fn stderr_is_null() -> bool {
+    false
 }
 
 /// THE CUT IS THE PERSON'S. An agent lengthening it — for one line with
 /// `--after`, for the project with `jbx after` — is an agent choosing to
 /// stand still for longer, which is the choice this tool takes away.
 fn refuse_cut() -> i32 {
-    eprintln!(
+    refuse(
         "jbx: nothing changed. How long a line may hold you is not yours to set.\n\
          \x20 Run the line plainly: long, it detaches and names the `jbx wait` to hand\n\
          \x20 Monitor — whose wake-up carries the result."
-    );
-    2
+    )
 }
 
 /// `fg` REFUSED, AND THE LINE HANDED BACK. Nothing is lost by running it
@@ -2007,13 +2077,12 @@ fn refuse_cut() -> i32 {
 /// carries the result `fg` was asked for. Same rule as `refuse_wait`: the
 /// setting is not named.
 fn refuse_fg(line: &str) -> i32 {
-    eprintln!(
+    refuse(&format!(
         "jbx: nothing ran. Standing in front of a line is Monitor's job here, not yours.\n\
          \x20 Run the line as it is: {line}\n\
          \x20 Quick, it comes back as though jbx were not there. Long, it detaches and\n\
          \x20 names the `jbx wait` to hand Monitor — whose wake-up carries the result."
-    );
-    2
+    ))
 }
 
 /// SAY WHAT TO DO INSTEAD, and DO NOT NAME THE SETTING.
@@ -2029,13 +2098,21 @@ fn refuse_fg(line: &str) -> i32 {
 /// what it does all day. The person who set it already knows it exists —
 /// `jbx config` says so, to whoever asks.
 fn refuse_wait(id: &str) -> i32 {
-    eprintln!(
+    // AND HOW TO GET HOLD OF MONITOR, here above all: whoever reads this
+    // has just used Bash because it was the tool within reach. See
+    // `Harness::summon`.
+    let reach = jobbox::harness::here()
+        .map(jobbox::harness::how_to_reach)
+        .filter(|r| !r.is_empty())
+        .map(|r| format!("\x20 {r}\n"))
+        .unwrap_or_default();
+    refuse(&format!(
         "jbx: this waiting is Monitor's, not yours.\n\
          \x20 Hand `jbx wait {id}` to Monitor — it ends when the job does, and that\n\
          \x20 ending wakes you. Then carry on with this turn.\n\
+         {reach}\
          \x20 jbx help {id}    everything else you can do with it"
-    );
-    2
+    ))
 }
 
 fn config(how: &Flags) -> i32 {

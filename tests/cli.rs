@@ -4928,6 +4928,41 @@ fn a_detached_wait_loop_is_offered_the_wait_that_ends_by_itself() {
 }
 
 #[test]
+fn a_loop_that_polls_a_job_is_sent_to_that_jobs_wait() {
+    // SEEN, NOT IMAGINED: `until jbx status <id> | grep -q finished; do
+    // sleep 10; done` let go as a job watching a job, and was offered
+    // `--file` — the gesture for a sign, when what it waited for was a
+    // job with a wait of its own.
+    let s = Scratch::new("looppoll");
+    let job = announced(&text(&s.run(&["run", "--after", "0", "--", "sleep 30"])));
+    let line = format!("until {} status {job} | grep -q finished; do sleep 1; done", jbx_in_line());
+    let said = text(&s.run(&["run", "--after", "1", "--", &line]));
+    assert!(said.contains(&format!("`jbx wait {job}`")), "the polled job's wait was not named:\n{said}");
+    assert!(!said.contains("--file"), "a loop on a job was offered the wait for a sign:\n{said}");
+    for id in [announced(&said), job] {
+        s.run(&["kill", &id]);
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_line_given_no_input_is_not_said_to_be_reading_it() {
+    // THE CONTROL FIRST: with its input inherited, a stage stopped in a
+    // read is mentioned once it has lasted. Under `--no-input` — what the
+    // hook writes on every line — the input is the null device, so the
+    // same sight can only be a stage waiting on its producer, and the
+    // advice to add `< /dev/null` is advice to add what is already there.
+    let s = Scratch::new("noinputhint");
+    let with_input = text(&s.run(&["run", "--after", "12", "--", "sleep 40 | cat"]));
+    let without = text(&s.run(&["run", "--no-input", "--after", "12", "--", "sleep 40 | cat"]));
+    assert!(with_input.contains("reading its input"), "the control saw nothing:\n{with_input}");
+    assert!(!without.contains("reading its input"), "said of a line with no input:\n{without}");
+    for id in [announced(&with_input), announced(&without)] {
+        s.run(&["kill", &id]);
+    }
+}
+
+#[test]
 fn a_wait_loop_is_called_out_at_thirty_minutes_and_a_build_is_not() {
     // N = 30 min, chosen on #5032 — a quarter of the two hours other jobs
     // get. Shown at scale: with `warn_after` at 40s a loop is called out
@@ -5229,6 +5264,13 @@ fn a_verb_one_keystroke_away_is_named() {
     // NOTHING CLOSE, NOTHING OFFERED.
     let far = String::from_utf8_lossy(&s.run(&["frobnicate"]).stderr).into_owned();
     assert!(!far.contains("did you mean"), "a far word was given a guess:\n{far}");
+    // A WORD FROM ANOTHER TOOL IS POINTED AT OURS — no spelling leads
+    // from `output` to `tail` — and the answer stays a few lines: the
+    // whole help used to follow, and bury them.
+    let meant = String::from_utf8_lossy(&s.run(&["output", "j0000000"]).stderr).into_owned();
+    assert!(meant.contains("did you mean `jbx tail`"), "`output` was not pointed at `tail`:\n{meant}");
+    assert!(meant.lines().count() <= 3 && far.lines().count() <= 3,
+            "an unknown verb still prints the whole help:\n{meant}");
 }
 
 // ── A SUBAGENT WAITS IN FRONT OF ITSELF (#5046) ─────────────────────────
@@ -5456,4 +5498,48 @@ fn fg_is_not_offered_where_it_is_refused() {
     assert!(!help.contains("jbx fg"), "`jbx help` offered fg under Monitor:\n{help}");
     let plain = text(&s.run_with(&[("CLAUDE_CODE_SESSION_ID", "")], &["run", "--after", "0", "--", "sleep 2"]));
     assert!(plain.contains("jbx fg"), "fg vanished where it is the right gesture:\n{plain}");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_refusal_sent_to_the_null_device_is_said_in_the_lines_output() {
+    // `jbx wait <id> >/dev/null 2>&1; jbx status <id>` — seen twice in one
+    // session: the refusal vanished, the line went on, and "background
+    // 53s" read as proof that `wait` does not block. A refusal nobody
+    // reads refuses nothing, so it is said in the line's own output.
+    let s = Scratch::new("mutedrefusal");
+    let claude = [("CLAUDE_CODE_SESSION_ID", "x")];
+    let job = announced(&text(&s.run_with(&claude, &["run", "--after", "0", "--", "sleep 30"])));
+    let jbx = jbx_in_line();
+    let muted = format!("{jbx} wait {job} >/dev/null 2>&1; echo went on");
+    let said = text(&s.run_with(&claude, &["run", "--no-input", "--", &muted]));
+    assert!(said.contains("this waiting is Monitor's") && said.contains("null device"),
+            "a silenced refusal stayed silent:\n{said}");
+    assert!(said.contains("went on"), "the line itself was changed:\n{said}");
+    // THE CONTROL: heard the ordinary way, it is said once and not twice.
+    let heard = format!("{jbx} wait {job} 2>&1; echo went on");
+    let said = text(&s.run_with(&claude, &["run", "--no-input", "--", &heard]));
+    assert_eq!(said.matches("this waiting is Monitor's").count(), 1, "said twice, or not at all:\n{said}");
+    assert!(!said.contains("null device"), "a refusal that was heard was repeated:\n{said}");
+    s.run(&["kill", &job]);
+}
+
+#[test]
+fn monitor_is_named_with_the_way_to_load_it() {
+    // TOLD TO USE A TOOL IT HAD NOT LOADED, AN AGENT USED THE ONE IT HAD.
+    // Six sessions in six had Monitor deferred on 06/12/2026, and four
+    // answered their first detachment with `jbx wait` from Bash. So the
+    // two texts read at that moment — the detachment, and the refusal
+    // that follows the wrong gesture — say how to fetch it.
+    let s = Scratch::new("summon");
+    let claude = [("CLAUDE_CODE_SESSION_ID", "x")];
+    let let_go = text(&s.run_with(&claude, &["run", "--after", "0", "--", "sleep 2"]));
+    assert!(let_go.contains("ToolSearch `select:Monitor`"), "the detachment does not say:\n{let_go}");
+    let id = announced(&let_go);
+    let refused = s.run_with(&claude, &["wait", &id, "--via-agent"]);
+    let refused = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(refused.contains("ToolSearch `select:Monitor`"), "the refusal does not say:\n{refused}");
+    // AND NOT WHERE THERE IS NO SUCH TOOL TO FETCH.
+    let plain = text(&s.run_with(&[("CLAUDE_CODE_SESSION_ID", "")], &["run", "--after", "0", "--", "sleep 2"]));
+    assert!(!plain.contains("ToolSearch"), "a tool was named to a client without it:\n{plain}");
 }

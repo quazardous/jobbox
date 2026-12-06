@@ -741,7 +741,14 @@ fn run_inner(after: f64, line: &str, fg: bool, intent: Option<&str>, no_input: b
             }
             let observation = Observation {
                 mirror_cut: cut,
-                reading_for: reading_since.map(|t| now - t).unwrap_or(0.0),
+                // NOT WHEN THE LINE WAS GIVEN NO INPUT. Its standard input
+                // is the null device, which never makes anybody wait: what
+                // is seen reading can only be a pipeline stage waiting on
+                // its producer. Under the hook — which always says
+                // `--no-input` — the remark sat on 43 detachments in 62,
+                // true of none, and agents learned to write `< /dev/null`
+                // on lines that already had it.
+                reading_for: if no_input { 0.0 } else { reading_since.map(|t| now - t).unwrap_or(0.0) },
                 quiet_for: now - quiet_since,
             };
             return announce(&id, after, observation);
@@ -890,12 +897,18 @@ fn announce(id: &str, after: f64, seen: Observation) -> i32 {
             "You are a subagent: when your turn ends, you end, and nothing wakes you.\n\
              With nothing else: run `jbx wait {id}` in front of you, then finish."
         );
-    } else if let Some(into) = crate::harness::here().and_then(|h| h.backgrounder) {
+    } else if let Some((h, into)) = crate::harness::here().and_then(|h| Some((h, h.backgrounder?))) {
         let _ = writeln!(
             out,
             "With nothing else: hand `jbx wait {id}` to {into} — it ends when the job\n\
              does, and that ending wakes you. Do not run it in front of you."
         );
+        // AND HOW TO GET HOLD OF IT. See `Harness::summon`: told to use a
+        // tool it had not loaded, an agent used the one it had.
+        let reach = crate::harness::how_to_reach(h);
+        if !reach.is_empty() {
+            let _ = writeln!(out, "{reach}");
+        }
     }
     // THE GESTURE FOR THE NEXT ONE, NOT THIS ONE (#5033). An agent that
     // needed this result waited for it — 6175 `jbx wait` in two months,
@@ -915,17 +928,32 @@ fn announce(id: &str, after: f64, seen: Observation) -> i32 {
     // for has a gesture of its own, which ends when the sign appears and
     // gives up at a deadline — where this loop runs until somebody kills
     // it, compaction or not. Said where the loop was just let go of.
-    if store::read_record(id).is_some_and(|r| store::is_wait_loop(&r.command)) {
+    if let Some(command) = store::read_record(id).map(|r| r.command).filter(|c| store::is_wait_loop(c)) {
         let to = crate::harness::here()
             .and_then(|h| h.backgrounder)
             .map(|into| format!("give it to {into}"))
             .unwrap_or_else(|| "run it in the background".into());
-        let _ = writeln!(
-            out,
-            "This is a wait loop. Waiting for a file or a line has its own gesture —\n\
-             `jbx wait --file <path> [--text '<text>']`; {to}. It ends when the\n\
-             sign appears, and gives up after an hour instead of running for ever."
-        );
+        // A LOOP THAT POLLS A JOB IS WAITING FOR THAT JOB, and the sign
+        // gesture is the wrong answer to it. Seen on 06/12/2026: `until
+        // jbx status <id> | grep -q finished; do sleep 10; done` became a
+        // job watching a job, and was offered `--file`.
+        match store::job_polled_by(&command) {
+            Some(job) => {
+                let _ = writeln!(
+                    out,
+                    "This loop polls {job}: a job watching a job. `jbx wait {job}` is that\n\
+                     wait — {to}, and kill this one: `jbx kill {id}`."
+                );
+            }
+            None => {
+                let _ = writeln!(
+                    out,
+                    "This is a wait loop. Waiting for a file or a line has its own gesture —\n\
+                     `jbx wait --file <path> [--text '<text>']`; {to}. It ends when the\n\
+                     sign appears, and gives up after an hour instead of running for ever."
+                );
+            }
+        }
     }
     if seen.reading_for >= WORTH_MENTIONING && seen.quiet_for >= WORTH_MENTIONING {
         // SAID AS AN OBSERVATION, AND ONLY ONCE IT HAS LASTED. A

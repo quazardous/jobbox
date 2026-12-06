@@ -429,6 +429,22 @@ pub fn is_wait_loop(line: &str) -> bool {
     (body.starts_with("until ") || body.starts_with("while ")) && body.contains("sleep")
 }
 
+/// THE JOB A WAIT LOOP POLLS, when it names one: the first word shaped
+/// like an id that follows a `jbx` in the line. Only asked of a line
+/// `is_wait_loop` already recognised.
+pub fn job_polled_by(line: &str) -> Option<String> {
+    let mut ours = false;
+    line.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != '/' && c != '.')
+        .find(|w| {
+            if w.rsplit('/').next() == Some("jbx") {
+                ours = true;
+                return false;
+            }
+            ours && looks_like_an_id(w)
+        })
+        .map(str::to_owned)
+}
+
 /// A duration a person reads, not a number of seconds.
 pub fn how_long(secs: f64) -> String {
     match secs.max(0.0) {
