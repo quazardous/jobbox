@@ -18,6 +18,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.30.1] - 2026-12-06
+
+### Changed
+
+- **The detachment and the refused wait say how to load Monitor.** Under
+  Claude Code it is often a deferred tool, and an agent told to use a
+  tool it had not loaded reached for Bash first. Both texts now add one
+  line: Monitor is a tool, and `ToolSearch` fetches it.
+- **An unknown verb answers in three lines, not with the whole help**,
+  and a word borrowed from another tool is pointed at ours: `output`,
+  `log` and `logs` at `tail`, `jobs` at `ps`, `stop` and `cancel` at
+  `kill`.
+
+### Fixed
+
+- **A line run by the hook is no longer said to be "reading its input".**
+  Such a line is given no input at all, so the remark could only be a
+  pipeline stage waiting on its producer — and it sat on most
+  detachments, advising a `< /dev/null` that was already there.
+- **A refusal sent to the null device is still read.** `jbx wait <id>
+  >/dev/null 2>&1; …` hid the refusal and carried on, so the wait looked
+  like one that does not block. A refusal silenced that way inside an
+  agent's line is now also written into that line's output.
+- **A loop polling `jbx status <id>` is sent to that job's wait.** It was
+  offered `jbx wait --file`, the gesture for a sign; it is now told
+  that `jbx wait <id>` is the wait it is writing by hand.
+
 ## [0.30.0] - 2026-11-21
 
 ### Changed
